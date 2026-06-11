@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Simulador NTFS — Master File Table</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #0f1117;
+    --bg2: #1a1d27;
+    --bg3: #252836;
+    --border: #2e3347;
+    --text: #e8eaf0;
+    --text2: #8a8fa8;
+    --text3: #555a70;
+    --blue: #4a9eff;
+    --blue-bg: #0d2540;
+    --green: #3ecf8e;
+    --green-bg: #0d2e1f;
+    --amber: #f0a030;
+    --amber-bg: #2a1d08;
+    --red: #f06060;
+    --red-bg: #2a0d0d;
+    --purple: #a78bfa;
+    --purple-bg: #1e1535;
+    --radius: 8px;
+    --radius-lg: 12px;
+  }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    font-size: 13px;
+    min-height: 100vh;
+    padding: 24px;
+  }
+  h1 {
+    font-size: 18px;
+    font-weight: 600;
+    margin-bottom: 4px;
+    color: var(--text);
+    letter-spacing: -0.02em;
+  }
+  .subtitle {
+    font-size: 12px;
+    color: var(--text2);
+    margin-bottom: 20px;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 220px 1fr 240px;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .panel {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 14px;
+  }
+  .panel-title {
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--text3);
+    margin-bottom: 10px;
+  }
+
+  /* File list */
+  .file-btn {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    padding: 7px 10px;
+    margin-bottom: 4px;
+    cursor: pointer;
+    color: var(--text);
+    transition: all .15s;
+  }
+  .file-btn:hover { background: var(--bg3); border-color: var(--border); }
+  .file-btn.active { border-color: var(--blue); background: var(--blue-bg); }
+  .file-btn.active .fname { color: var(--blue); }
+  .fname { font-weight: 500; font-size: 12px; display: flex; align-items: center; gap: 5px; }
+  .fmeta { font-size: 10px; color: var(--text3); margin-top: 2px; padding-left: 18px; }
+
+  /* MFT table */
+  .mft-table { width: 100%; border-collapse: collapse; }
+  .mft-table th {
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--text3);
+    text-align: left;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--border);
+  }
+  .mft-table td {
+    padding: 5px 8px;
+    font-size: 11px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+    color: var(--text2);
+  }
+  .mft-table tr:last-child td { border-bottom: none; }
+  .mft-table tr { cursor: pointer; transition: background .1s; }
+  .mft-table tr:hover td { background: var(--bg3); }
+  .mft-table tr.active td { background: var(--blue-bg); }
+  .mft-table tr.active td { color: var(--text); }
+  .mft-table tr.sys td { opacity: .5; }
+  .mono { font-family: 'Consolas', 'Courier New', monospace; font-size: 10px; }
+  .idx { color: var(--text3); }
+
+  /* Badges */
+  .badge {
+    display: inline-block;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: .04em;
+  }
+  .badge-blue { background: var(--blue-bg); color: var(--blue); }
+  .badge-green { background: var(--green-bg); color: var(--green); }
+  .badge-amber { background: var(--amber-bg); color: var(--amber); }
+  .badge-red { background: var(--red-bg); color: var(--red); }
+  .badge-purple { background: var(--purple-bg); color: var(--purple); }
+
+  /* Attr panel */
+  .attr-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+    gap: 12px;
+  }
+  .attr-row:last-child { border-bottom: none; }
+  .attr-label { color: var(--text3); font-size: 11px; white-space: nowrap; }
+  .attr-val { font-size: 11px; font-weight: 500; text-align: right; word-break: break-all; }
+  .cluster-chips { display: flex; flex-wrap: wrap; gap: 3px; justify-content: flex-end; }
+  .cluster-chip {
+    background: var(--green-bg);
+    color: var(--green);
+    border-radius: 3px;
+    padding: 1px 5px;
+    font-size: 10px;
+    font-family: 'Consolas', monospace;
+  }
+
+  /* Clusters */
+  .cluster-grid {
+    display: grid;
+    grid-template-columns: repeat(20, 1fr);
+    gap: 3px;
+  }
+  .cluster {
+    aspect-ratio: 1;
+    border-radius: 3px;
+    border: 1px solid transparent;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 7px;
+    font-family: 'Consolas', monospace;
+    transition: all .2s;
+    cursor: default;
+  }
+  .cluster.free { background: var(--bg3); border-color: var(--border); color: var(--text3); }
+  .cluster.sys { background: var(--blue-bg); border-color: var(--blue); color: var(--blue); }
+  .cluster.used { background: var(--amber-bg); border-color: var(--amber); color: var(--amber); }
+  .cluster.active { background: var(--green-bg); border-color: var(--green); color: var(--green); transform: scale(1.15); box-shadow: 0 0 6px var(--green); }
+  .cluster.crashed { background: var(--red-bg); border-color: var(--red); color: var(--red); animation: blink .5s step-start 3; }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* Log */
+  .log-box {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px 12px;
+    height: 120px;
+    overflow-y: auto;
+    font-family: 'Consolas', 'Courier New', monospace;
+    font-size: 11px;
+    color: var(--text2);
+  }
+  .log-box::-webkit-scrollbar { width: 4px; }
+  .log-box::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+  .log-entry { line-height: 1.6; }
+  .log-ts { color: var(--text3); }
+  .log-ok { color: var(--green); }
+  .log-warn { color: var(--amber); }
+  .log-err { color: var(--red); }
+  .log-info { color: var(--blue); }
+
+  /* Actions */
+  .actions { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .btn {
+    padding: 7px 14px;
+    font-size: 12px;
+    font-weight: 500;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--bg2);
+    color: var(--text);
+    cursor: pointer;
+    transition: all .15s;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .btn:hover { background: var(--bg3); border-color: #445; }
+  .btn.danger { border-color: var(--red); color: var(--red); }
+  .btn.danger:hover { background: var(--red-bg); }
+  .btn.recover { border-color: var(--green); color: var(--green); }
+  .btn.recover:hover { background: var(--green-bg); }
+  .btn.crash { border-color: var(--amber); color: var(--amber); }
+  .btn.crash:hover { background: var(--amber-bg); }
+
+  /* Legend */
+  .legend {
+    display: flex;
+    gap: 16px;
+    margin-bottom: 8px;
+    flex-wrap: wrap;
+  }
+  .legend-item { display: flex; align-items: center; gap: 5px; font-size: 11px; color: var(--text2); }
+  .legend-dot { width: 8px; height: 8px; border-radius: 2px; }
+
+  /* Info note */
+  .info-note {
+    background: var(--bg2);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--purple);
+    border-radius: var(--radius);
+    padding: 8px 12px;
+    font-size: 11px;
+    color: var(--text2);
+    margin-top: 8px;
+    line-height: 1.6;
+  }
+  .info-note b { color: var(--purple); font-weight: 600; }
+
+  /* Crash banner */
+  #crash-banner {
+    display: none;
+    background: var(--red-bg);
+    border: 1px solid var(--red);
+    border-radius: var(--radius);
+    padding: 8px 14px;
+    color: var(--red);
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 12px;
+    animation: slidein .3s ease;
+  }
+  @keyframes slidein { from { opacity:0; transform:translateY(-8px); } to { opacity:1; transform:none; } }
+
+  .perms-rw { color: var(--green); }
+  .perms-r  { color: var(--amber); }
+  .perms-sys { color: var(--blue); }
+</style>
+</head>
+<body>
+
+<h1>Simulador NTFS — Master File Table</h1>
+<p class="subtitle">Visualiza cómo Windows organiza archivos con la MFT, clusters y la bitácora transaccional ($LogFile)</p>
+
+<div id="crash-banner">⚡ APAGADO INESPERADO — hay transacciones incompletas en el disco. Usa "Recuperar con $Log" para restaurar la consistencia.</div>
+
+<div class="actions">
+  <button class="btn" onclick="createFile()">＋ Crear archivo</button>
+  <button class="btn danger" onclick="deleteFile()">✕ Eliminar seleccionado</button>
+  <button class="btn crash" onclick="simulateCrash()">⚡ Simular apagado</button>
+  <button class="btn recover" onclick="recoverLog()">↺ Recuperar con $Log</button>
+</div>
+
+<div class="layout">
+  <!-- Archivos -->
+  <div class="panel">
+    <div class="panel-title">Archivos del disco</div>
+    <div id="file-list"></div>
+  </div>
+
+  <!-- MFT -->
+  <div class="panel">
+    <div class="panel-title">Master File Table (MFT)</div>
+    <table class="mft-table">
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Nombre</th>
+          <th>Tamaño</th>
+          <th>Permisos</th>
+          <th>Fecha</th>
+          <th>Clusters</th>
+        </tr>
+      </thead>
+      <tbody id="mft-body"></tbody>
+    </table>
+  </div>
+
+  <!-- Atributos -->
+  <div class="panel">
+    <div class="panel-title">Entrada MFT seleccionada</div>
+    <div id="attr-panel">
+      <p style="font-size:11px;color:var(--text3);margin-top:6px;">Selecciona un archivo para inspeccionar sus metadatos.</p>
+    </div>
+  </div>
+</div>
+
+<!-- Clusters -->
+<div class="panel" style="margin-bottom:12px;">
+  <div class="panel-title">Mapa de clusters — almacenamiento físico en disco</div>
+  <div class="legend">
+    <div class="legend-item"><div class="legend-dot" style="background:var(--bg3);border:1px solid var(--border)"></div> Libre</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--blue-bg);border:1px solid var(--blue)"></div> Sistema ($MFT, $Log)</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--amber-bg);border:1px solid var(--amber)"></div> Usado (otro archivo)</div>
+    <div class="legend-item"><div class="legend-dot" style="background:var(--green-bg);border:1px solid var(--green)"></div> Archivo seleccionado</div>
+  </div>
+  <div id="cluster-grid" class="cluster-grid"></div>
+  <div class="info-note"><b>Importante:</b> La MFT no guarda el contenido del archivo aquí. Solo guarda la <b>dirección</b> de los clusters donde están los datos reales. Cuando abres un archivo, Windows lee la MFT → obtiene los números de cluster → va físicamente a esos bloques del disco.</div>
+</div>
+
+<!-- Log -->
+<div class="panel">
+  <div class="panel-title">$LogFile — Bitácora transaccional (recoverabilidad)</div>
+  <div id="log-box" class="log-box"></div>
+</div>
+
+<script>
+const TOTAL = 80;
+const SYS = new Set([0,1,2,3,4,5]);
+
+let files = [
+  { id:0, name:'$MFT',        size:'64 KB',  perms:'SYSTEM', clusters:[0,1,2],   sys:true,  date:'2024-01-01', icon:'🗃' },
+  { id:1, name:'$LogFile',    size:'4 KB',   perms:'SYSTEM', clusters:[3,4,5],   sys:true,  date:'2024-01-01', icon:'📋' },
+  { id:2, name:'documento.docx', size:'128 KB', perms:'RW',  clusters:[6,7,8],   sys:false, date:'2025-03-12', icon:'📄' },
+  { id:3, name:'imagen.jpg',  size:'3.2 MB', perms:'R',      clusters:[9,10,11,12,13], sys:false, date:'2025-04-20', icon:'🖼' },
+  { id:4, name:'musica.mp3',  size:'8.1 MB', perms:'R',      clusters:[14,15,16,17,18,19], sys:false, date:'2025-05-01', icon:'🎵' },
+];
+
+let selected = 2;
+let crashed = false;
+let pendingFile = null;
+let nextId = 5;
+let logs = [];
+
+const NAMES = ['reporte.pdf','video.mp4','codigo.py','backup.zip','notas.txt','proyecto.xlsx','script.bat','imagen2.png','datos.csv','config.ini'];
+const SIZES = ['512 KB','1.4 MB','22 KB','64 MB','8 KB','340 KB','2.1 MB','900 KB','15 KB','3 KB'];
+const PERMS = ['RW','R','RW'];
+
+function ts() {
+  const d = new Date();
+  return [d.getHours(),d.getMinutes(),d.getSeconds()].map(x=>String(x).padStart(2,'0')).join(':');
+}
+
+function log(msg, type='') {
+  logs.push(`<div class="log-entry"><span class="log-ts">[${ts()}]</span> <span class="${type?'log-'+type:''}">${msg}</span></div>`);
+  if(logs.length > 30) logs = logs.slice(-30);
+}
+
+function usedSet() {
+  return new Set(files.flatMap(f => f.clusters));
+}
+
+function getFree(n) {
+  const used = usedSet();
+  const result = [];
+  for(let i = 6; i < TOTAL && result.length < n; i++) {
+    if(!used.has(i)) result.push(i);
+  }
+  return result;
+}
+
+function render() {
+  // File list
+  document.getElementById('file-list').innerHTML = files.map(f => `
+    <button class="file-btn ${f.id===selected?'active':''}" onclick="select(${f.id})">
+      <div class="fname">${f.icon} ${f.name}</div>
+      <div class="fmeta">${f.size} · ${f.date}</div>
+    </button>
+  `).join('');
+
+  // MFT body
+  document.getElementById('mft-body').innerHTML = files.map(f => `
+    <tr class="${f.sys?'sys':''} ${f.id===selected?'active':''}" onclick="select(${f.id})">
+      <td class="mono idx">${f.id}</td>
+      <td style="font-weight:500;color:var(--text)">${f.name}</td>
+      <td class="mono">${f.size}</td>
+      <td><span class="badge ${f.perms==='SYSTEM'?'badge-blue':f.perms==='RW'?'badge-green':'badge-amber'}">${f.perms}</span></td>
+      <td class="mono" style="color:var(--text3)">${f.date}</td>
+      <td class="mono">[${f.clusters.slice(0,3).join(',')}${f.clusters.length>3?'…':''}]</td>
+    </tr>
+  `).join('');
+
+  // Attr panel
+  const sf = files.find(f=>f.id===selected);
+  if(sf) {
+    document.getElementById('attr-panel').innerHTML = `
+      <div class="attr-row"><span class="attr-label">$STANDARD_INFORMATION</span></div>
+      <div class="attr-row"><span class="attr-label">Nombre</span><span class="attr-val">${sf.name}</span></div>
+      <div class="attr-row"><span class="attr-label">Tamaño</span><span class="attr-val">${sf.size}</span></div>
+      <div class="attr-row"><span class="attr-label">Fecha mod.</span><span class="attr-val">${sf.date}</span></div>
+      <div class="attr-row"><span class="attr-label">Permisos</span><span class="attr-val"><span class="badge ${sf.perms==='SYSTEM'?'badge-blue':sf.perms==='RW'?'badge-green':'badge-amber'}">${sf.perms}</span></span></div>
+      <div class="attr-row"><span class="attr-label">Entrada #</span><span class="attr-val mono">${sf.id}</span></div>
+      <div class="attr-row" style="flex-direction:column;align-items:flex-start;gap:5px;">
+        <span class="attr-label">$DATA → clusters físicos</span>
+        <div class="cluster-chips">
+          ${sf.clusters.map(c=>`<span class="cluster-chip">#${c}</span>`).join('')}
+        </div>
+      </div>
+      <p style="font-size:10px;color:var(--text3);margin-top:8px;line-height:1.6;">La MFT apunta a estos clusters. El contenido real del archivo está en esos bloques físicos del disco.</p>
+    `;
+  }
+
+  // Clusters
+  const used = usedSet();
+  const active = sf ? new Set(sf.clusters) : new Set();
+  document.getElementById('cluster-grid').innerHTML = Array.from({length:TOTAL},(_,i)=>{
+    let cls = 'free';
+    if(SYS.has(i)) cls = 'sys';
+    else if(active.has(i)) cls = 'active';
+    else if(used.has(i)) cls = 'used';
+    return `<div class="cluster ${cls}" title="Cluster #${i}">${i}</div>`;
+  }).join('');
+
+  // Log
+  const lb = document.getElementById('log-box');
+  lb.innerHTML = logs.join('');
+  lb.scrollTop = lb.scrollHeight;
+
+  // Crash banner
+  document.getElementById('crash-banner').style.display = crashed ? 'block' : 'none';
+}
+
+function select(id) {
+  selected = id;
+  const f = files.find(x=>x.id===id);
+  log(`Leyendo MFT entrada #${id} — ${f.name}`, 'info');
+  render();
+}
+
+function createFile() {
+  const name = NAMES[Math.floor(Math.random()*NAMES.length)];
+  const size = SIZES[Math.floor(Math.random()*SIZES.length)];
+  const perm = PERMS[Math.floor(Math.random()*PERMS.length)];
+  const nc = 2 + Math.floor(Math.random()*4);
+  const free = getFree(nc);
+  if(free.length < nc) { log('ERROR: no hay clusters libres suficientes', 'err'); render(); return; }
+  const date = new Date().toISOString().slice(0,10);
+
+  if(crashed) {
+    pendingFile = { id:nextId, name, size, perms:perm, clusters:free, sys:false, date, icon:'📄' };
+    log(`⚡ APAGADO — escritura incompleta de ${name}`, 'err');
+    log(`Clusters [${free.join(',')}] asignados pero no confirmados`, 'warn');
+    log(`$LogFile registró: BEGIN_TXN pendiente`, 'warn');
+    render(); return;
+  }
+
+  log(`$LogFile: BEGIN_TXN crear "${name}"`, 'info');
+  log(`Asignando clusters [${free.join(',')}] en disco`, 'info');
+  log(`Escribiendo entrada MFT #${nextId}`, 'info');
+  files.push({ id:nextId, name, size, perms:perm, clusters:free, sys:false, date, icon:'📄' });
+  selected = nextId;
+  nextId++;
+  log(`$LogFile: COMMIT_TXN — "${name}" guardado correctamente`, 'ok');
+  render();
+}
+
+function deleteFile() {
+  const f = files.find(x=>x.id===selected);
+  if(!f || f.sys) { log('No se pueden eliminar archivos del sistema', 'err'); render(); return; }
+  log(`$LogFile: BEGIN_TXN eliminar "${f.name}"`, 'info');
+  log(`Liberando clusters [${f.clusters.join(',')}]`, 'info');
+  log(`Eliminando entrada MFT #${f.id}`, 'info');
+  files = files.filter(x=>x.id!==selected);
+  selected = files.find(x=>!x.sys)?.id ?? 0;
+  log(`$LogFile: COMMIT_TXN — eliminación completada`, 'ok');
+  render();
+}
+
+function simulateCrash() {
+  crashed = true;
+  log('⚡⚡ APAGADO INESPERADO DEL SISTEMA', 'err');
+  log('Hay operaciones sin confirmar en $LogFile', 'warn');
+  log('El disco puede estar en estado inconsistente', 'warn');
+  log('Intenta crear un archivo para ver el efecto...', 'info');
+  render();
+}
+
+function recoverLog() {
+  if(!crashed) { log('Sistema estable — no se requiere recuperación', 'ok'); render(); return; }
+  log('NTFS iniciando verificación de $LogFile...', 'info');
+  setTimeout(()=>{
+    if(pendingFile) {
+      log(`Transacción incompleta: "${pendingFile.name}"`, 'warn');
+      log(`Deshaciendo escritura parcial (UNDO)...`, 'warn');
+      log(`Clusters ${JSON.stringify(pendingFile.clusters)} marcados como libres`, 'info');
+      pendingFile = null;
+    } else {
+      log('No hay transacciones pendientes en $LogFile', 'info');
+    }
+    crashed = false;
+    log('✓ Disco consistente. Sin corrupción de datos.', 'ok');
+    log('Sistema listo para operar normalmente.', 'ok');
+    render();
+  }, 800);
+}
+
+// Init
+log('NTFS montado. Volumen inicializado.', 'ok');
+log('MFT cargada con 5 entradas iniciales.', 'ok');
+log('$LogFile activo — grabando transacciones.', 'ok');
+render();
+</script>
+</body>
+</html>
